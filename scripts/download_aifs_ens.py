@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download a small-area ECMWF AIFS ENS sample and extract member time series."""
+"""Download a manageable ECMWF AIFS ENS sample and extract member time series."""
 import argparse
 import datetime as dt
 import json
@@ -16,7 +16,9 @@ from eccodes import (
 
 PARAMS = {"2t": "temperature_2m", "msl": "mean_sea_level_pressure",
           "10u": "wind_u_10m", "10v": "wind_v_10m"}
-STEPS = list(range(6, 361, 6))
+# Daily forecast steps keep the global subset manageable.
+STEPS = list(range(24, 361, 24))
+MEMBERS = list(range(1, 11))
 
 
 def nearest_index(lats, lons, lat, lon):
@@ -36,26 +38,21 @@ def main():
     if not -90 <= args.lat <= 90 or not -180 <= args.lon <= 180:
         raise SystemExit("Latitude must be -90..90 and longitude -180..180.")
 
-    # A small box around the requested point keeps the GRIB download manageable.
-    north, south = min(90, args.lat + 1), max(-90, args.lat - 1)
-    west, east = args.lon - 1, args.lon + 1
-    area = [north, west, south, east]
-    grib_path = "aifs-ens-point.grib2"
-    # Use ECMWF's endpoint because it supports server-side area selection.
-    # The AWS mirror does not support the MARS "area" post-processing option;
-    # omitting it would trigger a huge global download for every member/step.
-    # Keep retries bounded in case the endpoint is temporarily rate-limited.
+    grib_path = "aifs-ens-sample.grib2"
+    # The AWS mirror does not support MARS area post-processing.
+    # Select a manageable subset of members and daily steps, then extract
+    # the nearest grid point locally from the selected global fields.
     client = Client(
-        source="ecmwf",
+        source="aws",
         model="aifs-ens",
-        maximum_retries=5,
-        retry_after=(20, 90, 2),
+        maximum_retries=8,
+        retry_after=(15, 180, 2),
         use_server_retry_after=True,
     )
-    print("Requesting AIFS ENS from ECMWF with a small area around the selected location (50 members; 6-hourly; 15 days)...", flush=True)
+    print("Requesting AIFS ENS from the AWS mirror (10 members; daily steps; 15 days)...", flush=True)
     client.retrieve(
-        stream="enfo", type="pf", number=list(range(1, 51)),
-        param=list(PARAMS.keys()), step=STEPS, area=area,
+        stream="enfo", type="pf", number=MEMBERS,
+        param=list(PARAMS.keys()), step=STEPS,
         target=grib_path,
     )
     print("GRIB download finished; extracting the requested grid point...", flush=True)
@@ -120,7 +117,7 @@ def main():
         "source": "ECMWF Open Data — AIFS ENS",
         "licence": "CC BY 4.0; ECMWF Terms of Use",
         "attribution": "Contains modified Copernicus Climate Change Service information (2026).",
-        "note": "50 perturbed ensemble members; values are nearest-grid-point samples. Not an official ECMWF forecast product."
+        "note": "10 perturbed members sampled from the ECMWF AIFS ENS ensemble; daily forecast steps; values are nearest-grid-point samples. This is a reduced subset, not the full 50-member output."
     }
     os.makedirs("data", exist_ok=True)
     with open("data/aifs-ens-latest.json", "w", encoding="utf-8") as f:
