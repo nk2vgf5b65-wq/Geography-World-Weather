@@ -39,22 +39,46 @@ def main():
         raise SystemExit("Latitude must be -90..90 and longitude -180..180.")
 
     grib_path = "aifs-ens-sample.grib2"
-    # The AWS mirror does not support MARS area post-processing.
-    # Select a manageable subset of members and daily steps, then extract
-    # the nearest grid point locally from the selected global fields.
-    client = Client(
-        source="aws",
-        model="aifs-ens",
-        maximum_retries=8,
-        retry_after=(15, 180, 2),
-        use_server_retry_after=True,
-    )
-    print("Requesting AIFS ENS from the AWS mirror (10 members; daily steps; 15 days)...", flush=True)
-    client.retrieve(
-        stream="enfo", type="pf", number=MEMBERS,
-        param=list(PARAMS.keys()), step=STEPS,
-        target=grib_path,
-    )
+    # The mirrors can fail independently. Try Google and Azure before AWS;
+    # the ecmwf-opendata client handles Azure's short-lived SAS token.
+    # No area cropping is requested: the nearest point is extracted locally.
+    last_error = None
+    downloaded = False
+    for source in ("google", "azure", "aws"):
+        try:
+            if os.path.exists(grib_path):
+                os.remove(grib_path)
+            print(
+                f"Requesting AIFS ENS from the {source.upper()} mirror "
+                "(10 members; daily steps; 15 days)...",
+                flush=True,
+            )
+            client = Client(
+                source=source,
+                model="aifs-ens",
+                maximum_retries=2,
+                retry_after=(10, 30, 2),
+                use_server_retry_after=True,
+            )
+            client.retrieve(
+                stream="enfo", type="pf", number=MEMBERS,
+                param=list(PARAMS.keys()), step=STEPS,
+                target=grib_path,
+            )
+            if not os.path.exists(grib_path) or os.path.getsize(grib_path) == 0:
+                raise RuntimeError(f"{source} mirror returned an empty GRIB file.")
+            downloaded = True
+            print(f"Download completed using {source.upper()}.", flush=True)
+            break
+        except Exception as exc:
+            last_error = exc
+            print(f"{source.upper()} mirror failed: {exc}", flush=True)
+
+    if not downloaded:
+        raise RuntimeError(
+            "All ECMWF cloud mirrors failed (Google, Azure and AWS). "
+            "Please try again later."
+        ) from last_error
     print("GRIB download finished; extracting the requested grid point...", flush=True)
 
     series = {}
