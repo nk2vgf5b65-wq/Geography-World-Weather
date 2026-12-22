@@ -41,13 +41,22 @@ def main():
     west, east = args.lon - 1, args.lon + 1
     area = [north, west, south, east]
     grib_path = "aifs-ens-point.grib2"
-    client = Client(source="ecmwf", model="aifs-ens")
-    print("Requesting AIFS ENS perturbed members (50 members; 6-hourly; 15 days)...")
+    # Prefer the public AWS mirror; direct ECMWF access was returning HTTP 429.
+    # Bound retries so a rate limit cannot leave Actions waiting for hours.
+    client = Client(
+        source="aws",
+        model="aifs-ens",
+        maximum_retries=8,
+        retry_after=(15, 180, 2),
+        use_server_retry_after=True,
+    )
+    print("Requesting AIFS ENS from the public AWS mirror (50 members; 6-hourly; 15 days)...", flush=True)
     client.retrieve(
         stream="enfo", type="pf", number=list(range(1, 51)),
         param=list(PARAMS.keys()), step=STEPS, area=area,
         target=grib_path,
     )
+    print("GRIB download finished; extracting the requested grid point...", flush=True)
 
     series = {}
     nearest = None
@@ -114,7 +123,7 @@ def main():
     os.makedirs("data", exist_ok=True)
     with open("data/aifs-ens-latest.json", "w", encoding="utf-8") as f:
         json.dump(result, f, separators=(",", ":"))
-    print(f"Saved data/aifs-ens-latest.json ({message_count} GRIB fields decoded).")
+    print(f"Saved data/aifs-ens-latest.json ({message_count} GRIB fields decoded).", flush=True)
     print(f"Nearest grid point: {nearest}; members: {result['member_count']}")
 
 
