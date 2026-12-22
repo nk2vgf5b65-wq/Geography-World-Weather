@@ -7,6 +7,8 @@ import math
 import os
 import sys
 
+import numpy as np
+
 from ecmwf.opendata import Client
 from eccodes import (
     codes_get, codes_get_array, codes_grib_new_from_file, codes_release,
@@ -18,14 +20,12 @@ STEPS = list(range(6, 361, 6))
 
 
 def nearest_index(lats, lons, lat, lon):
-    # Longitude distance is wrapped so locations near the date line work too.
-    best_i, best_d = 0, float("inf")
-    for i, (la, lo) in enumerate(zip(lats, lons)):
-        dlon = (float(lo) - lon + 180.0) % 360.0 - 180.0
-        d = (float(la) - lat) ** 2 + (dlon * math.cos(math.radians(lat))) ** 2
-        if d < best_d:
-            best_i, best_d = i, d
-    return best_i
+    # Vectorised search keeps extraction fast across hundreds of global fields.
+    latitudes = np.asarray(lats, dtype=np.float64)
+    longitudes = np.asarray(lons, dtype=np.float64)
+    dlon = (longitudes - lon + 180.0) % 360.0 - 180.0
+    distances = (latitudes - lat) ** 2 + (dlon * math.cos(math.radians(lat))) ** 2
+    return int(np.argmin(distances))
 
 
 def main():
