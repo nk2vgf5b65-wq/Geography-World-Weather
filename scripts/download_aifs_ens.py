@@ -41,16 +41,18 @@ def main():
     west, east = args.lon - 1, args.lon + 1
     area = [north, west, south, east]
     grib_path = "aifs-ens-point.grib2"
-    # Prefer the public AWS mirror; direct ECMWF access was returning HTTP 429.
-    # Bound retries so a rate limit cannot leave Actions waiting for hours.
+    # Use ECMWF's endpoint because it supports server-side area selection.
+    # The AWS mirror does not support the MARS "area" post-processing option;
+    # omitting it would trigger a huge global download for every member/step.
+    # Keep retries bounded in case the endpoint is temporarily rate-limited.
     client = Client(
-        source="aws",
+        source="ecmwf",
         model="aifs-ens",
-        maximum_retries=8,
-        retry_after=(15, 180, 2),
+        maximum_retries=5,
+        retry_after=(20, 90, 2),
         use_server_retry_after=True,
     )
-    print("Requesting AIFS ENS from the public AWS mirror (50 members; 6-hourly; 15 days)...", flush=True)
+    print("Requesting AIFS ENS from ECMWF with a small area around the selected location (50 members; 6-hourly; 15 days)...", flush=True)
     client.retrieve(
         stream="enfo", type="pf", number=list(range(1, 51)),
         param=list(PARAMS.keys()), step=STEPS, area=area,
